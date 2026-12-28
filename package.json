@@ -1,0 +1,12 @@
+{
+  "name": "ability-chess",
+  "version": "1.0.0",
+  "private": true,
+  "description": "능력 체스 웹앱",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
