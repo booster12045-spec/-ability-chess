@@ -1,0 +1,38 @@
+body.in-menu .app { visibility: hidden; }
+.mode-screen {
+  position: fixed; inset: 0; z-index: 200; overflow: auto;
+  display: grid; place-items: center; padding: 22px;
+  background: radial-gradient(ellipse at 50% 15%, #303c3c, #14191b 65%);
+  color: #f0ece0;
+}
+.mode-screen[hidden] { display: none; }
+.mode-box {
+  width: min(100%, 440px); padding: 28px; border: 1px solid #46514d;
+  border-radius: 18px; background: #202728; box-shadow: 0 20px 60px #0006;
+}
+.mode-box h2 { margin: 0 0 8px; font-size: 26px; }
+.mode-box p { color: #b9c2bc; line-height: 1.55; margin: 0 0 18px; }
+.mode-options { display: grid; gap: 9px; margin-top: 18px; }
+.mode-options button, .mode-box .mode-action {
+  border: 1px solid #52615a; border-radius: 10px; background: #293330;
+  color: #f1ede3; font: inherit; padding: 12px 14px; cursor: pointer;
+}
+.mode-options button:hover, .mode-box .mode-action:hover { background: #37443e; border-color: #b7a475; }
+.mode-options button:first-child, .mode-box .mode-primary { background: #51462e; border-color: #a58d53; color: #ffe2a2; }
+.mode-box .mode-back { margin-top: 16px; border: 0; background: transparent; color: #bbc5be; cursor: pointer; font: inherit; }
+.mode-box input {
+  width: 100%; border: 1px solid #64736b; border-radius: 9px; padding: 13px;
+  background: #151a1b; color: #fff; font: 600 22px/1.2 system-ui;
+  text-transform: uppercase; letter-spacing: .22em; text-align: center;
+}
+.room-code { font: 700 30px/1.3 monospace; letter-spacing: .17em; color: #f3d58e; text-align: center; padding: 14px 0; }
+.room-slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.room-slot { border: 1px solid #4b5852; background: #18201e; border-radius: 10px; padding: 14px 6px; text-align: center; font-size: 13px; }
+.room-slot.waiting { color: #c4ccc6; }
+.wait-dots { display: inline-flex; align-items: baseline; gap: 1px; }
+.wait-dots i { font-style: normal; animation: wait-dot 1.5s ease-in-out infinite; }
+.wait-dots i:nth-child(2) { animation-delay: .22s; }
+.wait-dots i:nth-child(3) { animation-delay: .44s; }
+@keyframes wait-dot { 0%, 55%, 100% { transform: scale(1); } 25% { transform: scale(1.75); } }
+.mode-message { color: #f0b0a4 !important; }
+@media (prefers-reduced-motion: reduce) { .wait-dots i { animation: none; } }
