@@ -58,6 +58,31 @@ body.in-menu .app { visibility: hidden; }
 .opposite-hand { transform: rotate(180deg); }
 .offline-hand-back { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 70px; color: #c3c9c1; font-size: 12px; }
 .offline-hand-back[hidden] { display: none; }
+
+/* Keep controls comfortable to read and tap across game and menu screens. */
+button, .btn, .mode-options button, .mode-box .mode-action,
+.mode-box .mode-back, .choices button {
+  min-height: 48px;
+  padding: 12px 20px;
+  font-size: 16px;
+  line-height: 1.35;
+}
+.btn, .mode-options button, .mode-box .mode-action, .choices button {
+  border-radius: 10px;
+}
+.actions, .modalfoot, .choices, .sacrifice-panel {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.face-to-face .actions { margin: 8px 0; }
+@media (max-width: 600px) {
+  button, .btn, .mode-options button, .mode-box .mode-action,
+  .mode-box .mode-back, .choices button {
+    min-height: 46px;
+    padding: 10px 15px;
+    font-size: 15px;
+  }
+}
 .back-fan { display: flex; padding: 5px; }
 .back-fan i { display: grid; place-items: center; width: 32px; height: 48px; margin-left: -8px; border: 1px solid #b49a61; border-radius: 4px; background: repeating-linear-gradient(45deg,#37473d,#37473d 4px,#29362e 4px,#29362e 8px); color: #d4bc82; font: normal 18px Georgia,serif; }
 .offline-privacy { position: fixed; inset: 0; z-index: 3000; display: grid; place-items: center; padding: 20px; background: #14191b; color: #f0ece0; }
