@@ -1,0 +1,356 @@
+// Each player's board is shown from their own side.
+let gameMode = 'menu', onlineMode = false, myColor = 'w', aiDifficulty = 1;
+let offlineSide = 0, offlineHands = [], room = null, pollTimer = null;
+let sending = false, awardedRound = 0;
+
+function otherColor(c) { return c === 'w' ? 'b' : 'w'; }
+function mirrorSquare(i) { return i == null || i < 0 ? i : (7 - Math.floor(i / 8)) * 8 + i % 8; }
+function snapshot() {
+  const cleanEffects = effects.map(e => {
+    const copy = { ...e };
+    if (e.kind === 'poison') {
+      copy.at = e.target ? board.indexOf(e.target) : e.at;
+      delete copy.target;
+    }
+    return copy;
+  });
+  return { board, turn, ply, gameover, last, enPassant, effects: cleanEffects, history, captures };
+}
+function mirrorState(s) {
+  const flipPiece = p => p ? { ...p, c: otherColor(p.c),
+    markedBy: p.markedBy == null ? p.markedBy : mirrorSquare(p.markedBy) } : null;
+  const b = Array(64).fill(null);
+  s.board.forEach((p, i) => { b[mirrorSquare(i)] = flipPiece(p); });
+  return {
+    board: b, turn: otherColor(s.turn), ply: s.ply, gameover: s.gameover,
+    last: s.last ? { from: mirrorSquare(s.last.from), to: mirrorSquare(s.last.to) } : null,
+    enPassant: s.enPassant ? { target: mirrorSquare(s.enPassant.target),
+      victim: mirrorSquare(s.enPassant.victim), capturer: otherColor(s.enPassant.capturer) } : null,
+    effects: (s.effects || []).map(e => ({ ...e, at: mirrorSquare(e.at),
+      owner: e.owner ? otherColor(e.owner) : e.owner })),
+    history: (s.history || []).map(flipPiece),
+    captures: { w: (s.captures?.b || []).map(flipPiece), b: (s.captures?.w || []).map(flipPiece) }
+  };
+}
+function loadSnapshot(s) {
+  board = s.board; turn = s.turn; ply = s.ply; gameover = s.gameover;
+  last = s.last || null; enPassant = s.enPassant || null;
+  history = s.history || []; captures = s.captures || { w: [], b: [] };
+  effects = (s.effects || []).map(e => e.kind === 'poison' && board[e.at]
+    ? { ...e, target: board[e.at] } : e);
+  selected = null; legal = []; chosen = -1; mode = null; pendingShotTarget = -1;
+}
+function updateRoundCards() {
+  rounds = Math.floor(ply / 2);
+  if (rounds > 0 && rounds % 3 === 0 && awardedRound !== rounds) {
+    awardedRound = rounds;
+    hand.push(drawOne());
+    say('3라운드가 끝나 카드 1장을 받았어요.', 'cardlog');
+  }
+}
+function checkNextPlayer() {
+  if (gameover) return;
+  if (kingInCheck(turn)) say((turn === 'w' ? '백' : '흑') + ' 킹 체크!', 'cardlog');
+  if (!hasAnyMove(turn)) {
+    gameover = true;
+    say(kingInCheck(turn) ? '체크메이트!' : '더 이상 이동할 수 없어 무승부입니다.', 'cardlog');
+  }
+}
+function finishOfflineTurn() {
+  ply++; turn = 'b'; selected = null; legal = []; chosen = -1;
+  if (ply % 2 === 0) tickEffects();
+  checkNextPlayer();
+  offlineHands[offlineSide] = hand;
+  offlineSide = 1 - offlineSide;
+  loadSnapshot(mirrorState(snapshot()));
+  hand = offlineHands[offlineSide];
+  rounds = Math.floor(ply / 2);
+  if (ply > 0 && ply % 6 === 0) {
+    offlineHands[0].push(drawOne()); offlineHands[1].push(drawOne());
+  }
+  render(); updateModeLabels();
+}
+function finishOnlineTurn() {
+  ply++; turn = 'b'; selected = null; legal = []; chosen = -1;
+  if (ply % 2 === 0) tickEffects();
+  updateRoundCards(); checkNextPlayer(); render(); updateModeLabels();
+  sendOnlineState();
+}
+function updateModeLabels() {
+  if (gameMode === 'offline') {
+    el('modePill').textContent = '오프라인 2인';
+    el('status').textContent = gameover ? '게임 종료' : '플레이어 ' + (offlineSide + 1) + ' 차례';
+    el('substatus').textContent = '기물을 선택하거나 카드를 사용하세요';
+  } else if (gameMode === 'online') {
+    el('modePill').textContent = '온라인 대전 · ' + (room?.code || '');
+    el('status').textContent = gameover ? '게임 종료' : turn === 'w' ? '내 차례' : '상대 차례';
+    el('substatus').textContent = gameover ? '게임이 끝났어요' :
+      turn === 'w' ? '기물을 선택하거나 카드를 사용하세요' : '상대가 수를 두고 있어요';
+  } else if (gameMode === 'ai') {
+    el('modePill').textContent = 'AI 대전 · ' + levels[aiDifficulty - 1];
+  }
+  const blackLabel = el('turnBlack')?.parentElement?.querySelector('small');
+  if (blackLabel) blackLabel.textContent = gameMode === 'ai' ? 'AI' : '상대';
+}
+const originalRender = render;
+render = function () { originalRender(); updateModeLabels(); };
+const levels = ['입문', '쉬움', '보통', '어려움', '최고 난도'];
+function positionValue() {
+  let value = 0;
+  for (let i = 0; i < 64; i++) {
+    const p = board[i]; if (!p) continue;
+    const [x, y] = xy(i), sign = p.c === 'b' ? 1 : -1;
+    const center = 3.5 - (Math.abs(x - 3.5) + Math.abs(y - 3.5)) / 2;
+    value += sign * ((p.t === 'k' ? 0 : pieceValue[p.t] || 1) * 100 + center * 4);
+  }
+  return value;
+}
+function withMove(m, fn) {
+  const oldBoard = board, oldEP = enPassant;
+  board = board.slice();
+  const [a, b] = m;
+  board[b] = board[a]; board[a] = null; enPassant = null;
+  try { return fn(); } finally { board = oldBoard; enPassant = oldEP; }
+}
+function rankedMoves(color) {
+  const result = [];
+  for (let i = 0; i < 64; i++) if (board[i]?.c === color) {
+    for (const j of legalMoves(i)) result.push([i, j]);
+  }
+  return result;
+}
+function chooseAiMove(moves) {
+  if (aiDifficulty === 1) return moves[Math.floor(Math.random() * moves.length)];
+  const scored = moves.map(m => {
+    const capture = board[m[1]];
+    const base = withMove(m, () => positionValue());
+    return { m, value: base + (capture ? (pieceValue[capture.t] || 1) * 25 : 0) };
+  }).sort((a, b) => b.value - a.value);
+  if (aiDifficulty === 2) {
+    const n = Math.min(5, scored.length);
+    return scored[Math.floor(Math.random() * n)].m;
+  }
+  if (aiDifficulty === 3) return scored[0].m;
+  let best = scored[0].m, bestValue = -Infinity;
+  const candidates = scored.slice(0, aiDifficulty === 5 ? 12 : 8);
+  for (const candidate of candidates) {
+    const value = withMove(candidate.m, () => {
+      const replies = rankedMoves('w');
+      if (!replies.length) return positionValue() + 500;
+      let worst = Infinity;
+      for (const reply of replies) {
+        const v = withMove(reply, () => {
+          if (aiDifficulty < 5) return positionValue();
+          const responses = rankedMoves('b');
+          let bestResponse = positionValue();
+          for (const response of responses) bestResponse = Math.max(bestResponse, withMove(response, positionValue));
+          return bestResponse;
+        });
+        worst = Math.min(worst, v);
+      }
+      return worst;
+    });
+    if (value > bestValue) { bestValue = value; best = candidate.m; }
+  }
+  return best;
+}
+
+const modeScreen = document.createElement('div');
+modeScreen.className = 'mode-screen';
+document.body.appendChild(modeScreen);
+function menu(title, description, options = [], back = null) {
+  document.body.classList.add('in-menu'); modeScreen.hidden = false;
+  modeScreen.replaceChildren();
+  const box = document.createElement('section'); box.className = 'mode-box';
+  const h = document.createElement('h2'); h.textContent = title; box.appendChild(h);
+  if (description) { const p = document.createElement('p'); p.textContent = description; box.appendChild(p); }
+  const list = document.createElement('div'); list.className = 'mode-options'; box.appendChild(list);
+  for (const [label, action] of options) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    b.onclick = action; list.appendChild(b);
+  }
+  if (back) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'mode-back';
+    b.textContent = '← 뒤로'; b.onclick = back; box.appendChild(b);
+  }
+  modeScreen.appendChild(box);
+  return box;
+}
+function showBoard() { modeScreen.hidden = true; document.body.classList.remove('in-menu'); render(); }
+function stopPolling() { if (pollTimer) pollTimer.abort(); pollTimer = null; }
+function home() {
+  stopPolling(); room = null; sending = false;
+  gameMode = 'menu'; onlineMode = false;
+  const url = new URL(location.href);
+  if (url.searchParams.has('room')) { url.searchParams.delete('room'); window.history.replaceState(null, '', url); }
+  menu('능력 체스', '대전 방식을 선택하세요.', [
+    ['AI 대전', aiMenu], ['친구랑', friendMenu]
+  ]);
+}
+function aiMenu() {
+  menu('AI 대전', '난이도를 선택하세요.', levels.map((name, i) =>
+    [name, () => startAi(i + 1)]), home);
+}
+function startAi(level) {
+  gameMode = 'ai'; onlineMode = false; aiDifficulty = level;
+  awardedRound = 0; initial(); showBoard();
+}
+function friendMenu() {
+  menu('친구랑', '같은 기기에서 하거나 온라인으로 연결하세요.', [
+    ['오프라인', startOffline], ['온라인', createRoom], ['방코드 입력', codeMenu]
+  ], home);
+}
+function startOffline() {
+  gameMode = 'offline'; onlineMode = false; offlineSide = 0;
+  initial(); offlineHands = [hand, drawHand()]; showBoard();
+}
+async function api(path, method = 'GET', data = null, token = null, signal = undefined) {
+  if (location.protocol === 'file:') throw Error('server');
+  const headers = {};
+  if (data) headers['content-type'] = 'application/json';
+  if (token) headers['x-game-token'] = token;
+  const res = await fetch('/api/rooms' + path, { method, headers,
+    body: data ? JSON.stringify(data) : undefined, cache: 'no-store', signal });
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error || 'server');
+  return result;
+}
+function messageMenu(message) {
+  const box = menu('능력 체스', null, [['확인', home]]);
+  const p = document.createElement('p'); p.className = 'mode-message'; p.textContent = message;
+  box.insertBefore(p, box.querySelector('.mode-options'));
+}
+const expiredMessage = '이 게임의 수락 시간이 만료되었습니다';
+const missingMessage = '해당 코드의 방이 없습니다. 방의 코드를 다시 확인 하거나 게임 수락 시간이 만료 되지않았는지 확인해주세요';
+function codeMenu() {
+  const box = menu('방코드 입력', '친구에게 받은 6자리 코드를 입력하세요.', [], friendMenu);
+  const input = document.createElement('input'); input.maxLength = 6; input.placeholder = 'ABC123';
+  input.setAttribute('aria-label', '방 코드'); input.autocomplete = 'off';
+  input.oninput = () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); };
+  box.insertBefore(input, box.querySelector('.mode-options'));
+  const b = document.createElement('button'); b.textContent = '방 입장';
+  b.onclick = () => joinRoom(input.value, false);
+  box.querySelector('.mode-options').appendChild(b);
+  input.onkeydown = e => { if (e.key === 'Enter') b.click(); };
+  input.focus();
+}
+async function createRoom() {
+  gameMode = 'online'; onlineMode = true; awardedRound = 0; initial();
+  menu('온라인 방 만들기', '방을 준비하고 있어요.');
+  try {
+    const result = await api('', 'POST', { state: snapshot() });
+    room = { ...result, waiting: true };
+    waitingMenu(); startPolling();
+  } catch { messageMenu('온라인 방을 만들 수 없습니다. 웹앱 서버 연결을 확인해 주세요.'); }
+}
+function waitingMenu() {
+  const box = menu('온라인 대전', '아래 코드나 공유 버튼으로 친구를 초대하세요.', [
+    ['공유하기', shareRoom], ['방 없애기', deleteRoom]
+  ]);
+  const code = document.createElement('div'); code.className = 'room-code'; code.textContent = room.code;
+  const slots = document.createElement('div'); slots.className = 'room-slots';
+  slots.innerHTML = '<div class="room-slot">나 · 준비됨</div><div class="room-slot waiting">상대방 대기중<span class="wait-dots"><i>.</i><i>.</i><i>.</i></span></div>';
+  box.insertBefore(code, box.querySelector('.mode-options'));
+  box.insertBefore(slots, box.querySelector('.mode-options'));
+}
+async function shareRoom() {
+  if (!room) return;
+  const url = new URL(location.href); url.search = ''; url.hash = ''; url.searchParams.set('room', room.code);
+  const text = '친구와의 체스 게임에 참여하세요';
+  if (navigator.share) {
+    try { await navigator.share({ title: '능력 체스', text, url: url.href }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  try { await navigator.clipboard.writeText(text + '\n' + url.href); notice('초대 문구와 링크를 복사했어요.'); }
+  catch { window.prompt('초대 문구와 링크를 복사하세요.', text + '\n' + url.href); }
+}
+async function deleteRoom() {
+  if (!room) return home();
+  try { await api('/' + room.code, 'DELETE', null, room.token); }
+  catch (e) { if (e.message !== 'missing') { notice('방을 없애지 못했어요. 다시 시도하세요.'); return; } }
+  home();
+}
+async function joinRoom(code, fromLink) {
+  if (!/^[A-Z0-9]{6}$/.test(code)) return messageMenu(fromLink ? expiredMessage : missingMessage);
+  menu('방 입장', '방에 연결하고 있어요.');
+  try {
+    const result = await api('/' + code + '/join', 'POST');
+    gameMode = 'online'; onlineMode = true; awardedRound = 0; initial();
+    room = { code, token: result.token, role: 'guest', revision: result.revision, waiting: false };
+    loadSnapshot(mirrorState(result.state)); showBoard(); startPolling();
+    const url = new URL(location.href); url.searchParams.delete('room'); window.history.replaceState(null, '', url);
+  } catch { messageMenu(fromLink ? expiredMessage : missingMessage); }
+}
+function startPolling() {
+  stopPolling();
+  if (!room || document.hidden) return;
+  const controller = new AbortController();
+  pollTimer = controller;
+  pollRoom(controller);
+}
+async function pollRoom(controller) {
+  const current = room, signal = controller.signal;
+  let retry = 1000;
+  while (!signal.aborted && room === current) {
+    try {
+      const started = Date.now(), since = current.revision;
+      const result = await api('/' + current.code + '?since=' + current.revision,
+        'GET', null, current.token, signal);
+      if (signal.aborted || room !== current) return;
+      retry = 1000;
+      while (sending && !signal.aborted && room === current) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      if (signal.aborted || room !== current) return;
+      if (current.waiting && result.connected) {
+        current.waiting = false; current.revision = result.revision;
+        loadSnapshot(result.state); showBoard(); continue;
+      }
+      if (result.revision > current.revision && result.state) {
+        current.revision = result.revision;
+        loadSnapshot(current.role === 'guest' ? mirrorState(result.state) : result.state);
+        updateRoundCards(); render();
+      }
+      // Avoid rapid requests if a proxy returns an unchanged response early.
+      if (result.revision === since && Date.now() - started < 2000) {
+        await new Promise(resolve => setTimeout(resolve, 25000));
+      }
+    } catch (e) {
+      if (signal.aborted || room !== current) return;
+      if (e.message === 'missing') {
+        stopPolling(); room = null; messageMenu(expiredMessage); return;
+      }
+      await new Promise(resolve => setTimeout(resolve, retry));
+      retry = Math.min(retry * 2, 15000);
+    }
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopPolling();
+  else if (room) startPolling();
+});
+window.addEventListener('pagehide', stopPolling);
+window.addEventListener('pageshow', () => { if (room && !document.hidden) startPolling(); });
+async function sendOnlineState() {
+  if (gameMode !== 'online' || !room || room.waiting) return;
+  const current = room; sending = true;
+  try {
+    const state = current.role === 'guest' ? mirrorState(snapshot()) : snapshot();
+    const result = await api('/' + current.code + '/state', 'POST',
+      { state, revision: current.revision }, current.token);
+    current.revision = result.revision;
+  } catch {
+    if (room === current) {
+      stopPolling(); room = null;
+      messageMenu('게임 상태를 전송하지 못했습니다. 방을 다시 열어주세요.');
+    }
+  } finally { sending = false; }
+}
+el('restart').textContent = '모드 선택';
+el('restart').onclick = async () => {
+  if (room && gameMode === 'online') await deleteRoom();
+  else home();
+};
+const initialRoom = new URLSearchParams(location.search).get('room');
+home();
+if (initialRoom) joinRoom(initialRoom.toUpperCase(), true);
