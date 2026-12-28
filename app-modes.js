@@ -384,15 +384,20 @@ function syncOfflineHands() {
   }
   offlineBack.classList.toggle('opposite-hand', offlineSide === 0);
   el('handlabel').textContent = '플레이어 ' + (offlineSide + 1) + ' · 카드 ' + hand.length + '장';
-  const count = offlineHands[1 - offlineSide]?.length ?? 3;
   offlineBack.replaceChildren();
   const label = document.createElement('span');
   label.textContent = '플레이어 ' + (2 - offlineSide) + ' 카드';
-  const backs = document.createElement('div'); backs.className = 'back-fan';
-  for (let i = 0; i < count; i++) {
-    const card = document.createElement('i'); card.textContent = '♜'; backs.appendChild(card);
+  const cards = document.createElement('div'); cards.className = 'offline-passive-cards';
+  for (const id of offlineHands[1 - offlineSide] || []) {
+    const v = cardVisual[id] || ['◆', '#bba46c', '능력'];
+    const card = document.createElement('div'); card.className = 'card';
+    card.style.setProperty('--accent', v[1]);
+    const visual = document.createElement('div'); visual.className = 'cardvisual';
+    const symbol = document.createElement('span'); symbol.textContent = v[0]; visual.append(symbol);
+    const name = document.createElement('span'); name.className = 'cardname'; name.textContent = CARD[id].name;
+    card.append(visual, name); cards.append(card);
   }
-  offlineBack.append(label, backs);
+  offlineBack.append(label, cards);
   fitBoardSquare();
 }
 const normalRenderBoard = renderBoard;
