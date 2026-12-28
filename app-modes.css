@@ -36,3 +36,36 @@ body.in-menu .app { visibility: hidden; }
 @keyframes wait-dot { 0%, 55%, 100% { transform: scale(1); } 25% { transform: scale(1.75); } }
 .mode-message { color: #f0b0a4 !important; }
 @media (prefers-reduced-motion: reduce) { .wait-dots i { animation: none; } }
+
+.face-to-face .boardstage { display: block !important; }
+.face-to-face .boardstage .deckdock, .face-to-face .boardstage .captures { display: none !important; }
+.face-to-face .boardwrap { margin: 0 auto; }
+.face-to-face .boardcol { overflow: hidden; }
+.face-to-face .cards { margin: 6px 0; padding: 4px 0; }
+.face-to-face .hand { min-height: 110px; padding: 10px 6px 4px; }
+.face-to-face .card { height: 125px; min-height: 125px; max-height: 125px; flex-basis: 112px; width: 112px; margin-left: -26px; padding: 7px; }
+.face-to-face .card:first-child { margin-left: 0; }
+.face-to-face .card.chosen { height: 185px; min-height: 185px; max-height: 185px; }
+.face-to-face .cardvisual, .face-to-face .card.chosen .cardvisual { height: 38px; margin: 0 0 4px; }
+.face-to-face .cardvisual span { font-size: 23px; }
+.face-to-face .cardvisual small, .face-to-face .cardhint { display: none; }
+.face-to-face .cardname { min-height: 0; font-size: 12px; }
+.face-to-face .cardcost { display: none; }
+.face-to-face .carddesc { font-size: 10px; line-height: 1.2; max-height: 96px; }
+.face-to-face .cardshead { margin: 0; }
+.face-to-face .cardshead .eyebrow, .face-to-face .cardshead h2 { display: none; }
+.face-to-face .actions { margin: 2px 0; }
+.opposite-hand { transform: rotate(180deg); }
+.offline-hand-back { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 70px; color: #c3c9c1; font-size: 12px; }
+.offline-hand-back[hidden] { display: none; }
+.back-fan { display: flex; padding: 5px; }
+.back-fan i { display: grid; place-items: center; width: 32px; height: 48px; margin-left: -8px; border: 1px solid #b49a61; border-radius: 4px; background: repeating-linear-gradient(45deg,#37473d,#37473d 4px,#29362e 4px,#29362e 8px); color: #d4bc82; font: normal 18px Georgia,serif; }
+.offline-privacy { position: fixed; inset: 0; z-index: 3000; display: grid; place-items: center; padding: 20px; background: #14191b; color: #f0ece0; }
+.offline-privacy[hidden] { display: none; }
+.offline-privacy .mode-action { width: 100%; }
+.face-to-face .cardshead::before, .offline-hand-back::before {
+  content: "♜"; display: grid; place-items: center; width: 28px; height: 38px;
+  color: #d4bc82; border: 1px solid #b49a61; border-radius: 4px;
+  background: repeating-linear-gradient(45deg,#37473d,#37473d 4px,#29362e 4px,#29362e 8px);
+  box-shadow: -3px 2px 0 #2b3931, -5px 4px 0 #9a8758;
+}

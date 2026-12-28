@@ -351,6 +351,120 @@ el('restart').onclick = async () => {
   if (room && gameMode === 'online') await deleteRoom();
   else home();
 };
+
+// Offline players sit at opposite ends of the same device.
+const normalDrawOne = drawOne;
+drawOne = function () {
+  if (gameMode !== 'offline') return normalDrawOne();
+  const pool = cardPool.filter(id => id !== 'stealth');
+  return pool[Math.floor(Math.random() * pool.length)];
+};
+const offlineBack = document.createElement('div');
+offlineBack.className = 'offline-hand-back';
+const boardStage = document.querySelector('.boardstage');
+const cardSection = document.querySelector('.boardcol .cards');
+const boardColumn = document.querySelector('.boardcol');
+function syncOfflineHands() {
+  const active = gameMode === 'offline';
+  document.body.classList.toggle('face-to-face', active);
+  offlineBack.hidden = !active;
+  if (!active) {
+    boardStage.after(cardSection);
+    offlineBack.remove();
+    cardSection.classList.remove('opposite-hand');
+    return;
+  }
+  cardSection.classList.toggle('opposite-hand', offlineSide === 1);
+  if (offlineSide === 1) {
+    boardStage.before(cardSection);
+    boardStage.after(offlineBack);
+  } else {
+    boardStage.before(offlineBack);
+    boardStage.after(cardSection);
+  }
+  offlineBack.classList.toggle('opposite-hand', offlineSide === 0);
+  el('handlabel').textContent = '플레이어 ' + (offlineSide + 1) + ' · 카드 ' + hand.length + '장';
+  const count = offlineHands[1 - offlineSide]?.length ?? 3;
+  offlineBack.replaceChildren();
+  const label = document.createElement('span');
+  label.textContent = '플레이어 ' + (2 - offlineSide) + ' 카드';
+  const backs = document.createElement('div'); backs.className = 'back-fan';
+  for (let i = 0; i < count; i++) {
+    const card = document.createElement('i'); card.textContent = '♜'; backs.appendChild(card);
+  }
+  offlineBack.append(label, backs);
+  fitBoardSquare();
+}
+const normalRenderBoard = renderBoard;
+renderBoard = function () {
+  normalRenderBoard();
+  if (gameMode !== 'offline' || offlineSide !== 1) return;
+  [...el('board').children].forEach((square, i) => {
+    const [x, y] = xy(i);
+    square.style.gridRow = String(8 - y);
+    square.style.gridColumn = String(x + 1);
+    square.classList.toggle('dark', !((x + y) % 2));
+    square.classList.toggle('light', !!((x + y) % 2));
+    const p = board[i], glyphNode = square.querySelector('.piece');
+    if (p && glyphNode) {
+      const physicalColor = otherColor(p.c);
+      glyphNode.classList.remove(p.c); glyphNode.classList.add(physicalColor);
+      if (p.t !== 'tank') glyphNode.textContent = glyph[physicalColor + p.t] || glyph[p.t] || '●';
+    }
+    square.querySelectorAll('.coords').forEach(c => { if (!c.textContent.startsWith('★')) c.remove(); });
+    const physicalY = 7 - y;
+    if (x === 0 || physicalY === 7) {
+      const c = document.createElement('span'); c.className = 'coords';
+      c.textContent = x === 0 ? 8 - physicalY : 'abcdefgh'[x]; square.appendChild(c);
+    }
+  });
+};
+const renderWithModes = render;
+render = function () { renderWithModes(); syncOfflineHands(); };
+
+const privacy = document.createElement('div');
+privacy.className = 'offline-privacy'; privacy.hidden = true;
+document.body.appendChild(privacy);
+function privacyGate(title, detail, button, next) {
+  privacy.replaceChildren(); privacy.hidden = false;
+  const box = document.createElement('section'); box.className = 'mode-box';
+  const h = document.createElement('h2'); h.textContent = title;
+  const p = document.createElement('p'); p.textContent = detail;
+  const b = document.createElement('button'); b.className = 'mode-action'; b.textContent = button;
+  b.onclick = () => { privacy.hidden = true; next?.(); };
+  box.append(h, p, b); privacy.appendChild(box);
+}
+let hostageSequence = 0, offlineAnimating = false;
+function beginOfflineThiefMark(unit) {
+  const targets = board.flatMap((p, i) => p?.c === 'b' && ['r', 'n', 'b'].includes(p.t) ? [i] : []);
+  if (!targets.length) { say('표식할 상대 룩, 나이트, 비숍이 없어요.', 'cardlog'); cardDone(); return; }
+  mode = { id: 'thiefmark', unit, targets }; selected = null; legal = []; render();
+  privacyGate('상대 플레이어는 눈을 가려주세요',
+    '도적의 인질을 비밀로 지정합니다. 상대가 화면을 보지 않을 때 선택을 시작하세요.',
+    '눈을 가렸어요 · 표식 선택', () => { legal = [...targets]; render(); });
+}
+const normalHandleModeClick = handleModeClick;
+handleModeClick = function (i, event) {
+  if (gameMode === 'offline' && mode?.id === 'thiefmark') {
+    if (!mode.targets.includes(i) || !board[i]) { notice('상대 룩, 나이트, 비숍 중 하나를 고르세요.'); return; }
+    const thief = board[mode.unit];
+    if (!thief) return;
+    const key = 'hostage-' + (++hostageSequence);
+    thief.hostageKey = key; board[i].hostageKey = key;
+    privacyGate('표식 선택 완료', '화면을 상대에게 넘긴 뒤 확인을 누르세요.', '확인', null);
+    say('도적이 인질을 비밀로 지정했어요.', 'cardlog'); cardDone(); return;
+  }
+  return normalHandleModeClick(i, event);
+};
+function resolveOfflineHostage(thief) {
+  if (gameMode !== 'offline' || thief?.t !== 'thief' || !thief.hostageKey) return;
+  const i = board.findIndex(p => p && p !== thief && p.hostageKey === thief.hostageKey);
+  if (i < 0) return;
+  const target = board[i];
+  history.push({ ...target }); recordCapture(thief.c, target); board[i] = null;
+  say('도적이 쓰러져 인질 기물도 제거됐어요.', 'cardlog');
+  return target;
+}
 const initialRoom = new URLSearchParams(location.search).get('room');
 home();
 if (initialRoom) joinRoom(initialRoom.toUpperCase(), true);
