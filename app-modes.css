@@ -69,3 +69,16 @@ body.in-menu .app { visibility: hidden; }
   background: repeating-linear-gradient(45deg,#37473d,#37473d 4px,#29362e 4px,#29362e 8px);
   box-shadow: -3px 2px 0 #2b3931, -5px 4px 0 #9a8758;
 }
+.face-to-face .boardcol { overflow: visible; }
+.offline-hand-back { flex-direction: column; gap: 3px; padding: 6px 0; }
+.offline-hand-back::before { display: none; }
+.offline-passive-cards {
+  display: flex; align-items: flex-end; justify-content: center;
+  flex-wrap: wrap; gap: 4px; width: 100%; padding: 4px;
+}
+.face-to-face .offline-passive-cards .card {
+  flex: 0 0 88px; width: 88px; height: 76px; min-height: 76px;
+  max-height: 76px; margin: 0; padding: 5px; transform: none; cursor: default;
+}
+.face-to-face .offline-passive-cards .cardvisual { height: 32px; margin: 0 0 4px; }
+.offline-hand-back[hidden] { display: none; }
