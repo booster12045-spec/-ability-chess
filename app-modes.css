@@ -107,3 +107,19 @@ button, .btn, .mode-options button, .mode-box .mode-action,
 }
 .face-to-face .offline-passive-cards .cardvisual { height: 32px; margin: 0 0 4px; }
 .offline-hand-back[hidden] { display: none; }
+.control-icon {
+  width: 24px; height: 24px; flex: 0 0 auto;
+  fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.illustrated-control { display: inline-flex; align-items: center; justify-content: center; gap: 9px; }
+.mode-options .illustrated-control, .mode-box .mode-back { justify-content: flex-start; }
+.mode-options .control-icon {
+  width: 34px; height: 34px; padding: 5px;
+  border-radius: 8px; background: #ffffff0c; color: #e0c587;
+}
+.menu-illustration {
+  display: block; width: 100%; height: auto; max-height: 150px;
+  margin: -10px 0 12px; border-radius: 12px;
+  background: radial-gradient(ellipse at center, #3e4b43, #252e2b);
+}
