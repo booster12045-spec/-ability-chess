@@ -158,20 +158,59 @@ function chooseAiMove(moves) {
 const modeScreen = document.createElement('div');
 modeScreen.className = 'mode-screen';
 document.body.appendChild(modeScreen);
+const controlArt = {
+  ai: '<rect x="7" y="10" width="18" height="14" rx="5"/><path d="M16 10V6m-2 0h4M11 19h10M5 15v5m22-5v5"/><circle cx="12" cy="15" r="1"/><circle cx="20" cy="15" r="1"/>',
+  friends: '<circle cx="11" cy="10" r="4"/><circle cx="22" cy="12" r="3.5"/><path d="M3 25c0-6 4-9 8-9s8 3 8 9m0-8c5-1 10 3 10 8"/>',
+  offline: '<rect x="5" y="5" width="22" height="22" rx="3"/><path d="M12 5v22m8-22v22M5 12h22M5 20h22"/><path d="m5 5 7 7m0 0 8 8m0 0 7 7"/>',
+  online: '<circle cx="16" cy="16" r="12"/><ellipse cx="16" cy="16" rx="5" ry="12"/><path d="M4 16h24M7 9h18M7 23h18"/>',
+  code: '<rect x="4" y="8" width="24" height="16" rx="4"/><path d="m11 13-4 3 4 3m10-6 4 3-4 3m-3-8-4 12"/>',
+  share: '<circle cx="23" cy="6" r="3"/><circle cx="8" cy="16" r="3"/><circle cx="23" cy="26" r="3"/><path d="m11 14 9-6m-9 10 9 6"/>',
+  trash: '<path d="M6 9h20M12 9V5h8v4m-11 0 2 18h10l2-18m-8 4v10m4-10v10"/>',
+  sound: '<path d="M5 13h6l7-6v18l-7-6H5zM22 12q5 4 0 8m3-12q9 8 0 16"/>',
+  restart: '<path d="M7 12a10 10 0 1 1 0 9M7 5v7h7"/>',
+  ability: '<path d="m18 3-12 16h9l-1 10 12-17h-9z"/>',
+  back: '<path d="m15 6-10 10 10 10m-10-10h22"/>',
+  level: '<path d="M5 25v-5m7 5V15m7 10V10m7 15V5"/>',
+  check: '<path d="m6 16 7 8L27 8"/>'
+};
+function controlIcon(kind) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 32 32'); svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('control-icon'); svg.innerHTML = controlArt[kind] || controlArt.check;
+  return svg;
+}
+function menuIconKind(label) {
+  return ({'AI 대전':'ai','친구랑':'friends','오프라인':'offline','온라인':'online',
+    '방코드 입력':'code','방 입장':'code','공유하기':'share','방 없애기':'trash',
+    '확인':'check'})[label] || (levels.includes(label) ? 'level' : 'check');
+}
+function decorateControl(button, kind) {
+  if (!button || button.querySelector('.control-icon')) return;
+  button.classList.add('illustrated-control'); button.prepend(controlIcon(kind));
+}
+function menuIllustration() {
+  const art = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  art.setAttribute('viewBox', '0 0 360 130'); art.setAttribute('aria-hidden', 'true');
+  art.classList.add('menu-illustration');
+  art.innerHTML = '<defs><pattern id="artBoard" width="32" height="32" patternUnits="userSpaceOnUse"><rect width="32" height="32" fill="#b9a475"/><path d="M0 0h16v16H0zm16 16h16v16H16z" fill="#43554d"/></pattern></defs><circle cx="180" cy="59" r="52" fill="#b49b62" opacity=".12"/><g transform="translate(74 82) skewX(-30) scale(1 .55)"><rect width="240" height="80" rx="3" fill="url(#artBoard)" stroke="#d2ba80" stroke-width="3"/></g><text x="180" y="84" text-anchor="middle" font-family="Georgia,serif" font-size="86" fill="#e1c888" stroke="#77613a" stroke-width="1">♞</text><path d="m72 35 3 7 7 3-7 3-3 7-3-7-7-3 7-3zm211 12 2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#d6ba74"/>';
+  return art;
+}
 function menu(title, description, options = [], back = null) {
   document.body.classList.add('in-menu'); modeScreen.hidden = false;
   modeScreen.replaceChildren();
   const box = document.createElement('section'); box.className = 'mode-box';
+  if (options.some(([label]) => label === 'AI 대전')) box.appendChild(menuIllustration());
   const h = document.createElement('h2'); h.textContent = title; box.appendChild(h);
   if (description) { const p = document.createElement('p'); p.textContent = description; box.appendChild(p); }
   const list = document.createElement('div'); list.className = 'mode-options'; box.appendChild(list);
   for (const [label, action] of options) {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+    decorateControl(b, menuIconKind(label));
     b.onclick = action; list.appendChild(b);
   }
   if (back) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'mode-back';
-    b.textContent = '← 뒤로'; b.onclick = back; box.appendChild(b);
+    b.textContent = '뒤로'; decorateControl(b, 'back'); b.onclick = back; box.appendChild(b);
   }
   modeScreen.appendChild(box);
   return box;
@@ -229,6 +268,7 @@ function codeMenu() {
   input.oninput = () => { input.value = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); };
   box.insertBefore(input, box.querySelector('.mode-options'));
   const b = document.createElement('button'); b.textContent = '방 입장';
+  decorateControl(b, 'code');
   b.onclick = () => joinRoom(input.value, false);
   box.querySelector('.mode-options').appendChild(b);
   input.onkeydown = e => { if (e.key === 'Enter') b.click(); };
@@ -471,5 +511,9 @@ function resolveOfflineHostage(thief) {
   return target;
 }
 const initialRoom = new URLSearchParams(location.search).get('room');
+decorateControl(el('soundBtn'), 'sound');
+decorateControl(el('restart'), 'restart');
+decorateControl(el('usecard'), 'ability');
+decorateControl(el('cancel'), 'back');
 home();
 if (initialRoom) joinRoom(initialRoom.toUpperCase(), true);
