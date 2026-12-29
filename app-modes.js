@@ -228,7 +228,7 @@ function home() {
 }
 function aiMenu() {
   menu('AI 대전', '난이도를 선택하세요.', levels.map((name, i) =>
-    [name, () => startAi(i + 1)]), home);
+    [name, () => timeMenu(() => startAi(i + 1), aiMenu)]), home);
 }
 function startAi(level) {
   gameMode = 'ai'; onlineMode = false; aiDifficulty = level;
@@ -236,7 +236,8 @@ function startAi(level) {
 }
 function friendMenu() {
   menu('친구랑', '같은 기기에서 하거나 온라인으로 연결하세요.', [
-    ['오프라인', startOffline], ['온라인', createRoom], ['방코드 입력', codeMenu]
+    ['오프라인', () => timeMenu(startOffline, friendMenu)],
+    ['온라인', () => timeMenu(createRoom, friendMenu)], ['방코드 입력', codeMenu]
   ], home);
 }
 function startOffline() {
@@ -278,8 +279,8 @@ async function createRoom() {
   gameMode = 'online'; onlineMode = true; awardedRound = 0; initial();
   menu('온라인 방 만들기', '방을 준비하고 있어요.');
   try {
-    const result = await api('', 'POST', { state: snapshot() });
-    room = { ...result, waiting: true };
+    const result = await api('', 'POST', { state: snapshot(), timeSeconds });
+    room = { ...result, waiting: true, generation: 0 };
     waitingMenu(); startPolling();
   } catch { messageMenu('온라인 방을 만들 수 없습니다. 웹앱 서버 연결을 확인해 주세요.'); }
 }
@@ -316,7 +317,9 @@ async function joinRoom(code, fromLink) {
   try {
     const result = await api('/' + code + '/join', 'POST');
     gameMode = 'online'; onlineMode = true; awardedRound = 0; initial();
-    room = { code, token: result.token, role: 'guest', revision: result.revision, waiting: false };
+    room = { code, token: result.token, role: 'guest', revision: result.revision, waiting: false,
+      generation: result.generation };
+    receiveRoomClock(result, room);
     loadSnapshot(mirrorState(result.state)); showBoard(); startPolling();
     const url = new URL(location.href); url.searchParams.delete('room'); window.history.replaceState(null, '', url);
   } catch { messageMenu(fromLink ? expiredMessage : missingMessage); }
@@ -342,6 +345,13 @@ async function pollRoom(controller) {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
       if (signal.aborted || room !== current) return;
+      receiveRoomClock(result, current);
+      if (result.generation != null && result.generation !== current.generation && result.state) {
+        current.generation = result.generation; current.revision = result.revision; current.waiting = false;
+        awardedRound = 0; initial();
+        loadSnapshot(current.role === 'guest' ? mirrorState(result.state) : result.state);
+        showBoard(); continue;
+      }
       if (current.waiting && result.connected) {
         current.waiting = false; current.revision = result.revision;
         loadSnapshot(result.state); showBoard(); continue;
@@ -358,7 +368,9 @@ async function pollRoom(controller) {
     } catch (e) {
       if (signal.aborted || room !== current) return;
       if (e.message === 'missing') {
-        stopPolling(); room = null; messageMenu(expiredMessage); return;
+        stopPolling(); room = null;
+        resultLayer.hidden = true;
+        messageMenu(gameover ? '상대가 대전을 종료했습니다.' : expiredMessage); return;
       }
       await new Promise(resolve => setTimeout(resolve, retry));
       retry = Math.min(retry * 2, 15000);
@@ -378,8 +390,20 @@ async function sendOnlineState() {
     const state = current.role === 'guest' ? mirrorState(snapshot()) : snapshot();
     const result = await api('/' + current.code + '/state', 'POST',
       { state, revision: current.revision }, current.token);
+    receiveRoomClock(result, current);
     current.revision = result.revision;
-  } catch {
+  } catch (e) {
+    if (e.message === 'turn' && room === current) {
+      try {
+        const latest=await api('/'+current.code+'?since=-1','GET',null,current.token);
+        receiveRoomClock(latest,current);
+        if(latest.state?.gameover) {
+          current.revision=latest.revision;
+          loadSnapshot(current.role==='guest'?mirrorState(latest.state):latest.state);
+          render(); return;
+        }
+      } catch {}
+    }
     if (room === current) {
       stopPolling(); room = null;
       messageMenu('게임 상태를 전송하지 못했습니다. 방을 다시 열어주세요.');
@@ -532,17 +556,18 @@ startOffline = function () {
 };
 const initialWithResult = initial;
 initial = function () {
-  resultReason = ''; lastCardPlay = null; seenCardPlay = null;
+  resultReason = ''; timeoutSide = null; lastCardPlay = null; seenCardPlay = null;
   return initialWithResult();
 };
 const snapshotWithCard = snapshot;
-snapshot = function () { return { ...snapshotWithCard(), lastCardPlay, resultReason }; };
+snapshot = function () { return { ...snapshotWithCard(), lastCardPlay, resultReason, timeoutSide }; };
 const mirrorWithCard = mirrorState;
 mirrorState = function (state) {
   const mirrored = mirrorWithCard(state);
   mirrored.lastCardPlay = state.lastCardPlay
     ? { ...state.lastCardPlay, side: otherColor(state.lastCardPlay.side) } : null;
   mirrored.resultReason = state.resultReason || '';
+  mirrored.timeoutSide = state.timeoutSide ? otherColor(state.timeoutSide) : null;
   return mirrored;
 };
 const loadWithCard = loadSnapshot;
@@ -550,11 +575,145 @@ loadSnapshot = function (state) {
   loadWithCard(state);
   lastCardPlay = state.lastCardPlay || null;
   resultReason = state.resultReason || '';
+  timeoutSide = state.timeoutSide || null;
   if (gameMode === 'online' && lastCardPlay && lastCardPlay.seq !== seenCardPlay) {
     seenCardPlay = lastCardPlay.seq;
     showPlayedCard(lastCardPlay.id, lastCardPlay.side);
   }
 };
+
+// Time controls and clocks
+let timeSeconds = 600, localClock = null, onlineClock = null, timeoutSide = null;
+const timeControls = [['불렛',60],['블리츠',180],['래피드',600],['클래식',1800]];
+function timeMenu(start, back) {
+  menu('시간제 선택', '각 플레이어에게 같은 시간이 주어집니다. 시간 초과 시 패배합니다.',
+    timeControls.map(([name,seconds]) => [name+' · '+seconds/60+'분', () => {
+      timeSeconds=seconds; start();
+    }]), back);
+}
+function receiveRoomClock(result, current) {
+  if (result.clock) {
+    const c=result.clock, guest=current?.role==='guest';
+    timeSeconds=c.seconds;
+    onlineClock={ w:guest?c.b:c.w, b:guest?c.w:c.b,
+      active:c.active?(guest?otherColor(c.active):c.active):null,
+      deadline:c.deadline, offset:c.serverNow-Date.now() };
+  }
+  if (current && result.rematchVotes) current.rematchVotes=result.rematchVotes;
+}
+const clockDock=document.querySelector('.deckdock');
+const clockNodes={};
+for(const side of ['b','w']) {
+  const node=document.createElement('div'); node.className='game-clock';
+  const label=document.createElement('small'), digits=document.createElement('strong');
+  node.append(label,digits); clockNodes[side]={node,label,digits};
+}
+clockDock.prepend(clockNodes.b.node); clockDock.append(clockNodes.w.node);
+function clockSide() { return gameMode==='offline' ? (offlineSide===0?'w':'b') : turn; }
+function settleLocalClock() {
+  if(!localClock||!localClock.active)return;
+  const now=performance.now(),side=localClock.active;
+  localClock[side]=Math.max(0,localClock[side]-(now-localClock.stamp)); localClock.stamp=now;
+  if(localClock[side]<=0&&!gameover) {
+    localClock.active=null; timeoutSide=side; resultReason='timeout'; gameover=true;
+    selected=null; legal=[]; mode=null; render();
+  }
+}
+function formatClock(ms) {
+  ms=Math.max(0,ms); const sec=Math.ceil(ms/1000);
+  const mm=String(Math.floor(sec/60)).padStart(2,'0'),ss=String(sec%60).padStart(2,'0');
+  return mm+':'+ss;
+}
+function paintClocks() {
+  const playing=gameMode!=='menu' && !document.body.classList.contains('in-menu');
+  document.body.classList.toggle('clocks-visible',playing);
+  const c=gameMode==='online'?onlineClock:localClock;
+  for(const side of ['w','b']) {
+    const {node,label,digits}=clockNodes[side];
+    let ms=c?.[side]??timeSeconds*1000;
+    if(gameMode==='online'&&c?.active===side&&c.deadline)ms=c.deadline-(Date.now()+c.offset);
+    label.textContent=gameMode==='offline' ? '플레이어 '+(side==='w'?1:2) :
+      side==='w'?'나':gameMode==='ai'?'AI':'상대';
+    digits.textContent=formatClock(ms);
+    node.classList.toggle('clock-active',!!c&&c.active===side&&!gameover);
+    node.classList.toggle('clock-low',ms<=30000);
+  }
+}
+const boardWithClock=showBoard;
+showBoard=function () {
+  if(gameMode!=='online') {
+    localClock={w:timeSeconds*1000,b:timeSeconds*1000,active:'w',stamp:performance.now()};
+    onlineClock=null;
+  } else localClock=null;
+  boardWithClock(); paintClocks();
+};
+const homeWithClock=home;
+home=function () {
+  localClock=null; onlineClock=null; resultLayer.hidden=true;
+  homeWithClock(); paintClocks();
+};
+const fitWithClock=fitBoardSquare;
+fitBoardSquare=function () {
+  if(gameMode!=='offline')return fitWithClock();
+  const stage=document.querySelector('.boardstage'),dock=document.querySelector('.deckdock'),
+    wrap=document.querySelector('.boardwrap'),boardEl=el('board');
+  if(!stage||!dock||!wrap||!boardEl)return;
+  const gap=parseFloat(getComputedStyle(stage).columnGap)||0;
+  const dw=Math.ceil(dock.getBoundingClientRect().width),size=Math.max(1,Math.floor(stage.clientWidth-dw-gap));
+  stage.style.gridTemplateColumns=dw+'px '+size+'px';
+  wrap.style.cssText='width:'+size+'px;height:'+size+'px;min-width:0;min-height:0;aspect-ratio:1/1;position:relative;align-self:center;';
+  boardEl.style.width=size+'px';boardEl.style.height=size+'px';
+};
+const resultLayer=document.createElement('div');resultLayer.className='game-result-layer';
+resultLayer.hidden=true;document.body.append(resultLayer);
+function showGameResult() {
+  if(!gameover||gameMode==='menu') {resultLayer.hidden=true;return;}
+  const loser=timeoutSide || (gameMode==='offline'?clockSide():turn);
+  const draw=resultReason==='stalemate';
+  const title=draw?'무승부':gameMode==='offline'?
+    '플레이어 '+(loser==='w'?2:1)+' 승리':loser==='w'?'패배':'승리';
+  const reason=resultReason==='timeout'?'시간 초과':draw?'스테일메이트':
+    resultReason==='checkmate'?'체크메이트':'게임 종료';
+  const vote=room?.rematchVotes||[], requested=gameMode==='online'&&vote.includes(room?.role);
+  resultLayer.hidden=false; resultLayer.replaceChildren();
+  const box=document.createElement('section');box.className='game-result-box';
+  box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');
+  const small=document.createElement('small');small.textContent=reason;
+  const h=document.createElement('h2');h.textContent=title;
+  const actions=document.createElement('div');actions.className='result-actions';
+  const end=document.createElement('button');end.textContent='끝내기';
+  end.onclick=()=>gameMode==='online'&&room?deleteRoom():home();
+  const again=document.createElement('button');again.textContent=requested?'상대 동의 대기':'한번 더';
+  again.disabled=requested;
+  again.onclick=async()=>{
+    if(gameMode==='ai') {startAi(aiDifficulty);return;}
+    if(gameMode==='offline') {startOffline();return;}
+    if(gameMode==='online'&&room) {
+      again.disabled=true;again.textContent='요청 중';
+      try {await api('/'+room.code+'/rematch','POST',null,room.token);}
+      catch {again.disabled=false;again.textContent='한번 더';notice('재대결을 요청하지 못했어요.');}
+    }
+  };
+  actions.append(end,again);box.append(small,h);
+  if(gameMode==='online'&&vote.length&&!requested) {
+    const p=document.createElement('p');p.textContent='상대가 재대결을 요청했어요.';box.append(p);
+  }
+  box.append(actions);resultLayer.append(box);
+}
+const renderWithClock=render;
+render=function () {
+  settleLocalClock();
+  if(localClock&&!gameover&&gameMode!=='menu') {
+    const side=clockSide();
+    if(localClock.active!==side) {localClock.active=side;localClock.stamp=performance.now();}
+  } else if(localClock&&gameover)localClock.active=null;
+  renderWithClock();paintClocks();showGameResult();
+};
+setInterval(()=>{
+  if(gameMode==='menu'||document.body.classList.contains('in-menu'))return;
+  if(gameMode!=='online')settleLocalClock();
+  paintClocks();
+},100);
 function showPlayedCard(id, side) {
   if (!CARD[id]) return;
   const v = cardVisual[id] || ['◆', '#bba46c', '능력'];
