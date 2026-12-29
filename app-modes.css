@@ -188,3 +188,43 @@ button, .btn, .mode-options button, .mode-box .mode-action,
 @media (prefers-reduced-motion: reduce) {
   .cinematic-boom::before, .cinematic-boom::after, .cinematic-boom i { animation-duration: .2s; }
 }
+.discard-layer {
+  position: fixed; inset: 0; z-index: 4000; display: grid; place-items: center;
+  background: #101517e8; padding: 16px; color: #f1ede3;
+}
+.discard-layer[hidden] { display: none; }
+.discard-box {
+  width: min(100%, 500px); max-height: 90dvh; overflow: auto;
+  padding: 22px; border: 1px solid #65736a; border-radius: 16px; background: #242d2a;
+}
+.discard-box h2 { margin: 0 0 8px; }
+.discard-box p { color: #bfc9c1; line-height: 1.5; }
+.discard-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+.discard-options button {
+  color: #f3eee4; border: 1px solid var(--accent); border-radius: 9px;
+  background: #303a35; min-height: 52px; cursor: pointer;
+}
+.played-card-overlay {
+  position: fixed; inset: 0; display: grid; place-items: center;
+  pointer-events: none; z-index: 110;
+}
+.played-card {
+  width: 112px; height: 157px; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px;
+  border: 2px solid var(--accent); border-radius: 12px; color: #f8f0dd;
+  background: linear-gradient(145deg,#46534a,#202826);
+  box-shadow: 0 8px 28px #000a, 0 0 18px var(--accent);
+  animation: card-reveal 2.6s ease both;
+}
+.played-card.from-opponent { --arrival: -38vh; }
+.played-card.from-player { --arrival: 38vh; }
+.played-card-art { color: var(--accent); font-size: 43px; line-height: 1; }
+.played-card small { color: #c6cfc7; font-size: 11px; }
+@keyframes card-reveal {
+  0% { transform: translateY(var(--arrival)) scale(.7) rotate(-12deg); opacity: 0; }
+  18%, 75% { transform: translateY(0) scale(1) rotate(0); opacity: 1; }
+  100% { transform: translateY(-12px) scale(.96); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .played-card { animation: none; }
+}
