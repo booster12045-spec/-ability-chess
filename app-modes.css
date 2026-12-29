@@ -281,3 +281,19 @@ button, .btn, .mode-options button, .mode-box .mode-action,
   .game-clock small { font-size: 9px; }
   .clocks-visible .dockmain .deck { transform: scale(.85); }
 }
+.mode-options .time-option {
+  --time-accent: #d9b46d;
+  justify-content: flex-start; gap: 14px; min-height: 64px;
+  border: 1px solid color-mix(in srgb, var(--time-accent) 48%, #35403b);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--time-accent) 14%, #26302b), #26302b);
+  color: #f4ede0;
+}
+.mode-options .time-option-1 { --time-accent: #e8d34d; }
+.mode-options .time-option-2 { --time-accent: #66bcd9; }
+.mode-options .time-option-3 { --time-accent: #c9b78b; }
+.time-art {
+  width: 42px; height: 42px; flex: 0 0 42px; padding: 5px;
+  border-radius: 10px; background: #111a19a8;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--time-accent) 40%, transparent);
+}
+.mode-options .time-option:hover { border-color: var(--time-accent); }
