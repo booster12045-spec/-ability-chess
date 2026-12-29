@@ -805,3 +805,31 @@ aiTurn=function () {
   if(rounds!==before&&rounds%3===0)drawComputerCard();
   if(!gameover&&turn==='w'){checkNextPlayer();render();}
 };
+
+const boardWithBlastCountdown = renderBoard;
+renderBoard = function () {
+  boardWithBlastCountdown();
+  const squares = el('board').children;
+  const blasts = effects.filter(e => e.kind === 'blast' && e.left > 0);
+  for (let i = 0; i < 64; i++) {
+    const square = squares[i]; if (!square) continue;
+    square.querySelectorAll('.blast').forEach(node => node.remove());
+    const [x, y] = xy(i);
+    const covering = blasts.filter(e => {
+      const [cx, cy] = xy(e.at);
+      return Math.abs(x-cx) <= 1 && Math.abs(y-cy) <= 1;
+    });
+    if (!covering.length) continue;
+    const nearest = Math.min(...covering.map(e => e.left));
+    const heat = document.createElement('div'); heat.className = 'blast-area-heat';
+    heat.style.setProperty('--heat', String(Math.min(.78, .16 + (6-nearest)*.12)));
+    square.append(heat);
+    const centers = covering.filter(e => e.at === i);
+    if (centers.length) {
+      const count = document.createElement('span'); count.className = 'blast-countdown';
+      count.textContent = String(Math.min(...centers.map(e => e.left)));
+      count.setAttribute('aria-label', '핵폭발까지 '+count.textContent+'턴');
+      square.append(count);
+    }
+  }
+};
