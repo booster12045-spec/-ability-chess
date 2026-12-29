@@ -517,3 +517,291 @@ decorateControl(el('usecard'), 'ability');
 decorateControl(el('cancel'), 'back');
 home();
 if (initialRoom) joinRoom(initialRoom.toUpperCase(), true);
+
+// Hand limits, card announcements and computer card play.
+let aiHand = [], lastCardPlay = null, seenCardPlay = null, resultReason = '';
+const startAiWithCards = startAi;
+startAi = function (level) {
+  resultReason = ''; lastCardPlay = null; seenCardPlay = null;
+  startAiWithCards(level); aiHand = drawHand();
+};
+const startOfflineWithResult = startOffline;
+startOffline = function () {
+  resultReason = ''; lastCardPlay = null; seenCardPlay = null;
+  startOfflineWithResult();
+};
+const initialWithResult = initial;
+initial = function () {
+  resultReason = ''; lastCardPlay = null; seenCardPlay = null;
+  return initialWithResult();
+};
+const snapshotWithCard = snapshot;
+snapshot = function () { return { ...snapshotWithCard(), lastCardPlay, resultReason }; };
+const mirrorWithCard = mirrorState;
+mirrorState = function (state) {
+  const mirrored = mirrorWithCard(state);
+  mirrored.lastCardPlay = state.lastCardPlay
+    ? { ...state.lastCardPlay, side: otherColor(state.lastCardPlay.side) } : null;
+  mirrored.resultReason = state.resultReason || '';
+  return mirrored;
+};
+const loadWithCard = loadSnapshot;
+loadSnapshot = function (state) {
+  loadWithCard(state);
+  lastCardPlay = state.lastCardPlay || null;
+  resultReason = state.resultReason || '';
+  if (gameMode === 'online' && lastCardPlay && lastCardPlay.seq !== seenCardPlay) {
+    seenCardPlay = lastCardPlay.seq;
+    showPlayedCard(lastCardPlay.id, lastCardPlay.side);
+  }
+};
+function showPlayedCard(id, side) {
+  if (!CARD[id]) return;
+  const v = cardVisual[id] || ['◆', '#bba46c', '능력'];
+  const overlay = document.createElement('div'); overlay.className = 'played-card-overlay';
+  const card = document.createElement('div'); card.className = 'played-card ' + (side === 'b' ? 'from-opponent' : 'from-player');
+  card.style.setProperty('--accent', v[1]);
+  const art = document.createElement('div'); art.className = 'played-card-art'; art.textContent = v[0];
+  const title = document.createElement('strong'); title.textContent = CARD[id].name;
+  const label = document.createElement('small'); label.textContent = side === 'b' ? '상대 카드 사용' : '내 카드 사용';
+  card.append(art, title, label); overlay.append(card); document.body.append(overlay);
+  setTimeout(() => overlay.remove(), 2600);
+}
+function announceCard(id, side) {
+  if (!CARD[id]) return;
+  lastCardPlay = { id, side, seq: Date.now() + '-' + Math.random().toString(36).slice(2) };
+  seenCardPlay = lastCardPlay.seq; showPlayedCard(id, side);
+}
+const doneWithAnnouncement = cardDone;
+cardDone = function () {
+  if (chosen >= 0) announceCard(hand[chosen], 'w');
+  return doneWithAnnouncement();
+};
+
+const discardLayer = document.createElement('div');
+discardLayer.className = 'discard-layer'; discardLayer.hidden = true;
+document.body.append(discardLayer);
+let discardHand = null;
+function enforceHandLimit() {
+  let target = turn === 'w' && hand.length > 5 ? hand : null;
+  let player = offlineSide + 1;
+  if (!target && gameMode === 'offline' && offlineHands[1-offlineSide]?.length > 5) {
+    target = offlineHands[1-offlineSide]; player = 2-offlineSide;
+  }
+  const active = gameMode !== 'menu' && !gameover && !!target;
+  if (!active) { discardLayer.hidden = true; discardHand = null; return; }
+  if (discardHand === target && !discardLayer.hidden) return;
+  discardHand = target; discardLayer.hidden = false; discardLayer.replaceChildren();
+  const box = document.createElement('section'); box.className = 'discard-box';
+  box.setAttribute('role','dialog'); box.setAttribute('aria-modal','true');
+  const title = document.createElement('h2'); title.textContent =
+    (gameMode === 'offline' ? '플레이어 '+player+' · ' : '')+'카드 1장을 버리세요';
+  const desc = document.createElement('p'); desc.textContent = '최대 5장까지 보유할 수 있어요. 아래 카드 중 버릴 카드를 선택하세요.';
+  const list = document.createElement('div'); list.className = 'discard-options';
+  target.forEach((id, i) => {
+    const b = document.createElement('button'); b.type = 'button';
+    const v = cardVisual[id] || ['◆', '#bba46c', '능력'];
+    b.style.setProperty('--accent', v[1]); b.textContent = v[0] + '  ' + CARD[id].name;
+    b.onclick = () => {
+      target.splice(i, 1); chosen = -1; discardHand = null; discardLayer.hidden = true;
+      render();
+    };
+    list.append(b);
+  });
+  box.append(title, desc, list); discardLayer.append(box);
+}
+const renderWithHandLimit = render;
+render = function () {
+  renderWithHandLimit(); enforceHandLimit();
+  if (resultReason === 'stalemate' && gameover) {
+    el('status').textContent = '스테일메이트 · 무승부';
+    el('substatus').textContent = '체크 상태가 아니지만 합법적인 이동이 없습니다.';
+  }
+};
+const labelsWithResult = updateModeLabels;
+updateModeLabels = function () {
+  labelsWithResult();
+  if (resultReason === 'stalemate' && gameover) {
+    el('status').textContent = '스테일메이트 · 무승부';
+    el('substatus').textContent = '체크 상태가 아니지만 합법적인 이동이 없습니다.';
+  }
+};
+checkNextPlayer = function () {
+  if (gameover) return;
+  const checked = kingInCheck(turn);
+  if (checked) say((turn === 'w' ? '백' : '흑') + ' 킹 체크!', 'cardlog');
+  if (!hasAnyMove(turn)) {
+    gameover = true; resultReason = checked ? 'checkmate' : 'stalemate';
+    say(checked ? '체크메이트!' : '스테일메이트 · 무승부!', 'cardlog');
+  }
+};
+
+// Select the hostage after placing a thief, including in online games.
+function beginThiefMark(unit) {
+  const targets = board.flatMap((p, i) => p?.c === 'b' && ['r','n','b'].includes(p.t) ? [i] : []);
+  if (!targets.length) { say('표식할 상대 룩, 나이트, 비숍이 없어요.', 'cardlog'); cardDone(); return; }
+  mode = { id: 'thiefmark', unit, targets }; selected = null; legal = [];
+  if (gameMode === 'offline') {
+    render();
+    privacyGate('상대 플레이어는 눈을 가려주세요',
+      '도적의 인질을 비밀로 지정합니다.', '눈을 가렸어요 · 표식 선택',
+      () => { legal = [...targets]; render(); });
+  } else { legal = [...targets]; render(); notice('인질로 지정할 상대 룩, 나이트, 비숍을 선택하세요.'); }
+}
+const handleWithThief = handleModeClick;
+handleModeClick = function (i, event) {
+  if ((mode?.id === 'deploy' && mode.unit === 'thief') && legal.includes(i) && !board[i]) {
+    board[i] = piece('thief', 'w'); beginThiefMark(i); return;
+  }
+  if (mode?.id === 'thiefmark') {
+    if (!mode.targets.includes(i) || !board[i]) { notice('표시된 인질 후보를 선택하세요.'); return; }
+    const key = 'hostage-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    board[mode.unit].hostageKey = key; board[i].hostageKey = key;
+    if (gameMode === 'offline') privacyGate('표식 선택 완료', '화면을 상대에게 넘겨주세요.', '확인', null);
+    say('도적이 인질을 지정했어요.', 'cardlog'); cardDone(); return;
+  }
+  return handleWithThief(i, event);
+};
+resolveOfflineHostage = function (thief) {
+  if (thief?.t !== 'thief' || !thief.hostageKey) return;
+  const i = board.findIndex(p => p && p !== thief && p.hostageKey === thief.hostageKey);
+  if (i < 0) return;
+  const target = board[i]; history.push({ ...target }); recordCapture(thief.c, target); board[i] = null;
+  say('도적이 쓰러져 인질 기물도 제거됐어요.', 'cardlog'); return target;
+};
+
+function computerCardPlan(id) {
+  const own = [], enemy = [], empty = [];
+  board.forEach((p, i) => { if (!p) empty.push(i); else (p.c === 'w' ? own : enemy).push(i); });
+  const ofType = (list, t) => list.filter(i => board[i]?.t === t);
+  const bestEnemy = list => [...list].filter(i => board[i]?.t !== 'k')
+    .sort((a,b) => sacrificeValue(board[b])-sacrificeValue(board[a]))[0];
+  const choose = list => list[Math.floor(Math.random() * list.length)];
+  if (summonCosts[id]) {
+    const need = summonCosts[id], candidates = own.filter(i => board[i].t !== 'k')
+      .sort((a,b) => sacrificeValue(board[a])-sacrificeValue(board[b]));
+    function find(start, remaining, picked) {
+      if (!remaining) return deploymentSquares(picked).length ? picked : null;
+      for (let k=start;k<candidates.length;k++) {
+        const i=candidates[k], v=sacrificeValue(board[i]);
+        if (v>0 && v<=remaining) { const p=find(k+1,remaining-v,[...picked,i]); if(p)return p; }
+      }
+      return null;
+    }
+    const picked=find(0,need,[]); if (!picked) return null;
+    const at=choose(deploymentSquares(picked)), t=summonTypes[id];
+    const hostage=id==='thief' ? bestEnemy(enemy.filter(i=>['r','n','b'].includes(board[i].t))) : undefined;
+    return () => {
+      for (const i of picked) { resolveOfflineHostage(board[i]); if(board[i])history.push({...board[i]}); board[i]=null; }
+      const cd=t==='medic'?3:t==='sniper'?4:t==='tank'?2:0;
+      board[at]=piece(t,'w',{cd,maxCd:cd});
+      if (hostage!=null && board[hostage]) {
+        const key='hostage-ai-'+Date.now()+'-'+Math.random();
+        board[at].hostageKey=key; board[hostage].hostageKey=key;
+      }
+    };
+  }
+  if (id==='merc') {
+    const spots=deploymentSquares(); if(spots.length<3)return null;
+    return () => { for(let n=0;n<3;n++){const i=deploymentSquares()[0];if(i!=null)board[i]=piece('p','w');} };
+  }
+  if (id==='stealth') {
+    const i=bestEnemy(own.filter(i=>board[i].t!=='k'&&!board[i].hidden));
+    return i==null?null:()=>{board[i].hidden=3;};
+  }
+  if (id==='stable') {
+    const i=ofType(enemy,'n').find(i=>!board[i].lock);
+    return i==null?null:()=>{board[i].lock=3;};
+  }
+  if (id==='bishopknight') {
+    const i=ofType(own,'b').find(i=>!board[i].knightTurn);
+    return i==null?null:()=>{board[i].knightTurn=true;};
+  }
+  if (id==='marathon') {
+    const i=ofType(own,'p').find(i=>{const [x,y]=xy(i);return y>=3&&[1,2,3].every(d=>!board[idx(x,y-d)]);});
+    return i==null?null:()=>{const [x,y]=xy(i);board[idx(x,y-3)]=board[i];board[i]=null;};
+  }
+  if (id==='allpawns') {
+    if(!ofType(own,'p').some(i=>{const [x,y]=xy(i);return y>0&&!board[idx(x,y-1)];}))return null;
+    return () => { for(let i=0;i<64;i++){const p=board[i];if(p?.c!=='w'||p.t!=='p')continue;
+      const [x,y]=xy(i);let n=y;while(n>0&&!board[idx(x,n-1)])n--;
+      if(n<y){board[idx(x,n)]=p;board[i]=null;} } };
+  }
+  if (id==='trap') {
+    const spots=empty.filter(i=>!effects.some(e=>e.kind==='trap'&&e.at===i));
+    if(!spots.length)return null;const i=choose(spots);return ()=>effects.push({kind:'trap',at:i,owner:'w'});
+  }
+  if (id==='nuke') {
+    const spots=empty.map(i=>{const [x,y]=xy(i);let value=0,king=false;
+      for(let yy=y-1;yy<=y+1;yy++)for(let xx=x-1;xx<=x+1;xx++)if(inside(xx,yy)){
+        const p=board[idx(xx,yy)];if(p?.t==='k')king=true;
+        else if(p)value+=(p.c==='b'?1:-1)*sacrificeValue(p);
+      }return {i,value,king};
+    }).filter(s=>!s.king&&s.value>0).sort((a,b)=>b.value-a.value);
+    if(!spots.length)return null;return ()=>effects.push({kind:'blast',at:spots[0].i,left:6,owner:'w'});
+  }
+  if (id==='snipe'||id==='bishophit'||id==='kick') {
+    const targets=enemy.filter(i=>{
+      if(board[i].t==='k')return false;
+      const [x,y]=xy(i);
+      if(id==='bishophit')return y<7&&board[idx(x,y+1)]?.c==='w'&&board[idx(x,y+1)]?.t==='b';
+      if(id==='kick')return y>0&&board[idx(x,y-1)]?.c==='w'&&board[idx(x,y-1)]?.t==='n';
+      return ofType(own,'b').some(j=>{const [a,b]=xy(j),dx=x-a,dy=y-b;
+        if(Math.abs(dx)!==Math.abs(dy)||!dx)return false;
+        for(let n=1;n<Math.abs(dx);n++)if(board[idx(a+Math.sign(dx)*n,b+Math.sign(dy)*n)])return false;
+        return true;});
+    });
+    const i=bestEnemy(targets);if(i==null)return null;
+    return ()=>{const p=board[i];resolveOfflineHostage(p);history.push({...p});recordCapture('w',p);board[i]=null;};
+  }
+  if (id==='revive') {
+    const dead=history.find(p=>p.c==='w'&&['p','n','b','r'].includes(p.t)),spots=deploymentSquares();
+    if(!dead||!spots.length)return null;return ()=>{board[choose(spots)]=piece(dead.t,'w');};
+  }
+  if (id==='travel') {
+    const pawn=ofType(own,'p')[0],unit=own.find(i=>['q','r','b','n'].includes(board[i].t));
+    if(pawn==null||unit==null||!empty.length)return null;
+    const at=[...empty].sort((a,b)=>xy(a)[1]-xy(b)[1])[0];
+    return ()=>{board[pawn]=null;board[at]=board[unit];board[unit]=null;};
+  }
+  return null;
+}
+function tryComputerCard() {
+  if(!aiHand.length||kingInCheck('b')||Math.random()>(.42+aiDifficulty*.075))return false;
+  const original=snapshot();
+  loadSnapshot(mirrorState(original));
+  const mirrored=structuredClone(snapshot());
+  let used=-1;
+  try {
+    const order=aiHand.map((_,i)=>i).sort(()=>Math.random()-.5);
+    for(const i of order) {
+      const plan=computerCardPlan(aiHand[i]); if(!plan)continue;
+      plan();
+      if(kingInCheck('w')) { loadSnapshot(mirrored); continue; }
+      used=i;break;
+    }
+  } finally {
+    const after=used>=0?mirrorState(snapshot()):original;
+    loadSnapshot(after);
+  }
+  if(used<0)return false;
+  const id=aiHand.splice(used,1)[0];announceCard(id,'b');
+  say('AI가 '+CARD[id].name+' 카드를 사용했어요.','ai');
+  finishTurn();
+  if(rounds>0&&rounds%3===0) drawComputerCard();
+  return true;
+}
+function drawComputerCard() {
+  aiHand.push(drawOne());
+  if(aiHand.length>5) aiHand.splice(Math.floor(Math.random()*aiHand.length),1);
+}
+const normalComputerTurn=aiTurn;
+aiTurn=function () {
+  if(gameover||gameMode!=='ai'||turn!=='b')return;
+  if(!hasAnyMove('b')) { const checked=kingInCheck('b');gameover=true;
+    resultReason=checked?'checkmate':'stalemate';say(checked?'체크메이트!':'스테일메이트 · 무승부!','cardlog');render();return; }
+  if(tryComputerCard())return;
+  const before=rounds;normalComputerTurn();
+  if(rounds!==before&&rounds%3===0)drawComputerCard();
+  if(!gameover&&turn==='w'){checkNextPlayer();render();}
+};
