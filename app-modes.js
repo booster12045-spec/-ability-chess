@@ -586,10 +586,23 @@ loadSnapshot = function (state) {
 let timeSeconds = 600, localClock = null, onlineClock = null, timeoutSide = null;
 const timeControls = [['불렛',60],['블리츠',180],['래피드',600],['클래식',1800]];
 function timeMenu(start, back) {
-  menu('시간제 선택', '각 플레이어에게 같은 시간이 주어집니다. 시간 초과 시 패배합니다.',
+  const box=menu('시간제 선택', '각 플레이어에게 같은 시간이 주어집니다. 시간 초과 시 패배합니다.',
     timeControls.map(([name,seconds]) => [name+' · '+seconds/60+'분', () => {
       timeSeconds=seconds; start();
     }]), back);
+  const art = [
+    '<path d="M11 25V13l5-8 5 8v12z" fill="#e7bc68"/><path d="M11 20h10v6H11z" fill="#a87932"/><path d="M14 14v5" stroke="#fff1be"/>',
+    '<path d="M18 3 7 18h8l-2 11 13-18h-9z" fill="#f5d857"/><path d="m18 5-7 11h6" stroke="#fff4a1"/>',
+    '<path d="M3 12q6-5 13 0t13 0M3 18q6-5 13 0t13 0M3 24q6-5 13 0t13 0" fill="none" stroke="#70cbea" stroke-width="3" stroke-linecap="round"/>',
+    '<circle cx="16" cy="8" r="4" fill="#d9c69b"/><path d="M12 12h8l-2 5 4 6H10l4-6zM9 24h14l2 4H7z" fill="#d9c69b"/>'
+  ];
+  box.querySelectorAll('.mode-options button').forEach((button,i) => {
+    button.querySelector('.control-icon')?.remove();
+    button.classList.add('time-option', 'time-option-'+i);
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.setAttribute('viewBox','0 0 32 32');svg.setAttribute('aria-hidden','true');
+    svg.classList.add('time-art');svg.innerHTML=art[i];button.prepend(svg);
+  });
 }
 function receiveRoomClock(result, current) {
   if (result.clock) {
