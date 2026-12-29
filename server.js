@@ -36,6 +36,7 @@ function notify(room, missing = false) {
 function findRoom(code) {
   const room = rooms.get(code);
   if (room && Date.now() - room.updated > (room.guest ? activeTime : waitingTime)) {
+    clearTimeout(room.clockTimer);
     rooms.delete(code);
     notify(room, true);
     return null;
@@ -46,6 +47,38 @@ function validState(st) {
   return st && Array.isArray(st.board) && st.board.length === 64 &&
     (st.turn === 'w' || st.turn === 'b') && Number.isInteger(st.ply);
 }
+const durations = new Set([60, 180, 600, 1800]);
+function clockView(room) {
+  return { ...room.clock, serverNow: Date.now() };
+}
+function startClock(room) {
+  clearTimeout(room.clockTimer);
+  const c = room.clock;
+  c.active = room.state.turn; c.deadline = Date.now() + c[c.active];
+  room.clockTimer = setTimeout(() => expireClock(room), Math.max(1, c[c.active]));
+  room.clockTimer.unref();
+}
+function expireClock(room) {
+  const c = room.clock;
+  if (!c.active || room.state.gameover) return;
+  if (Date.now() < c.deadline) { startClockAtDeadline(room); return; }
+  const loser = c.active;
+  c[loser] = 0; c.active = null; c.deadline = null;
+  room.state = { ...room.state, gameover: true, resultReason: 'timeout', timeoutSide: loser };
+  room.revision++; room.updated = Date.now(); notify(room);
+}
+function startClockAtDeadline(room) {
+  clearTimeout(room.clockTimer);
+  room.clockTimer = setTimeout(() => expireClock(room), Math.max(1, room.clock.deadline - Date.now()));
+  room.clockTimer.unref();
+}
+function settleClock(room) {
+  const c = room.clock;
+  if (!c.active) return;
+  c[c.active] = Math.max(0, c.deadline - Date.now());
+  if (!c[c.active]) expireClock(room);
+  clearTimeout(room.clockTimer); c.active = null; c.deadline = null;
+}
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/health') return reply(res, 200, { ok: true });
@@ -55,19 +88,25 @@ const server = http.createServer(async (req, res) => {
         const data = await body(req);
         if (!validState(data.state)) return reply(res, 400, { error: 'state' });
         const code = roomCode(), host = ticket();
-        rooms.set(code, { host, guest: null, state: data.state, revision: 0, updated: Date.now(), waiters: new Set() });
+        const seconds = durations.has(data.timeSeconds) ? data.timeSeconds : 600;
+        const room = { host, guest: null, state: data.state, initialState: structuredClone(data.state),
+          revision: 0, generation: 0, votes: new Set(), updated: Date.now(), waiters: new Set(),
+          clock: { seconds, w: seconds*1000, b: seconds*1000, active: null, deadline: null } };
+        rooms.set(code, room);
         return reply(res, 201, { code, token: host, role: 'host', revision: 0 });
       }
-      const match = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|state))?$/);
+      const match = url.pathname.match(/^\/api\/rooms\/([A-Z0-9]{6})(?:\/(join|state|rematch))?$/);
       if (!match) return reply(res, 404, { error: 'missing' });
       const [, code, action] = match;
       const room = findRoom(code);
       if (!room) return reply(res, 404, { error: 'missing' });
+      if (room.clock.active && Date.now() >= room.clock.deadline) expireClock(room);
       if (action === 'join' && req.method === 'POST') {
         if (room.guest) return reply(res, 409, { error: 'full' });
-        room.guest = ticket(); room.updated = Date.now(); room.revision++;
+        room.guest = ticket(); room.updated = Date.now(); room.revision++; startClock(room);
         notify(room);
-        return reply(res, 200, { token: room.guest, role: 'guest', state: room.state, revision: room.revision });
+        return reply(res, 200, { token: room.guest, role: 'guest', state: room.state, revision: room.revision,
+          clock: clockView(room), generation: room.generation });
       }
       const token = req.headers['x-game-token'];
       const role = token === room.host ? 'host' : token && token === room.guest ? 'guest' : null;
@@ -75,7 +114,8 @@ const server = http.createServer(async (req, res) => {
       if (!action && req.method === 'GET') {
         const since = url.searchParams.get('since');
         const respond = () => reply(res, 200, {
-          connected: !!room.guest, revision: room.revision,
+          connected: !!room.guest, revision: room.revision, clock: clockView(room),
+          generation: room.generation, rematchVotes: [...room.votes],
           ...(since === String(room.revision) ? {} : { state: room.state })
         });
         if (since !== String(room.revision)) return respond();
@@ -93,19 +133,35 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (!action && req.method === 'DELETE') {
+        clearTimeout(room.clockTimer);
         rooms.delete(code);
         notify(room, true);
         return reply(res, 200, { ok: true });
       }
+      if (action === 'rematch' && req.method === 'POST') {
+        if (!room.guest || !room.state.gameover) return reply(res, 409, { error: 'turn' });
+        room.votes.add(role); room.revision++; room.updated = Date.now();
+        if (room.votes.size === 2) {
+          room.state = structuredClone(room.initialState); room.generation++; room.votes.clear();
+          const ms = room.clock.seconds * 1000;
+          room.clock.w = ms; room.clock.b = ms; startClock(room);
+        }
+        notify(room);
+        return reply(res, 200, { revision: room.revision, generation: room.generation });
+      }
       if (action === 'state' && req.method === 'POST') {
         const data = await body(req);
+        if (room.clock.active && Date.now() >= room.clock.deadline) expireClock(room);
         const expected = role === 'host' ? 'w' : 'b';
-        if (!room.guest || !validState(data.state) || room.state.turn !== expected ||
+        if (!room.guest || room.state.gameover || !validState(data.state) || room.state.turn !== expected ||
             data.state.turn === expected || data.state.ply !== room.state.ply + 1 ||
             data.revision !== room.revision) return reply(res, 409, { error: 'turn' });
+        settleClock(room);
+        if (room.state.gameover) return reply(res, 409, { error: 'turn' });
         room.state = data.state; room.updated = Date.now(); room.revision++;
+        if (!room.state.gameover) startClock(room);
         notify(room);
-        return reply(res, 200, { revision: room.revision });
+        return reply(res, 200, { revision: room.revision, clock: clockView(room) });
       }
       return reply(res, 405, { error: 'method' });
     } catch { return reply(res, 400, { error: 'request' }); }
