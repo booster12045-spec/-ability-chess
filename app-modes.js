@@ -57,7 +57,7 @@ function checkNextPlayer() {
   }
 }
 function finishOfflineTurn() {
-  ply++; turn = 'b'; selected = null; legal = []; chosen = -1;
+  ply++; tickBlastTurn(); turn = 'b'; selected = null; legal = []; chosen = -1;
   if (ply % 2 === 0) tickEffects();
   checkNextPlayer();
   offlineHands[offlineSide] = hand;
@@ -71,7 +71,7 @@ function finishOfflineTurn() {
   render(); updateModeLabels();
 }
 function finishOnlineTurn() {
-  ply++; turn = 'b'; selected = null; legal = []; chosen = -1;
+  ply++; tickBlastTurn(); turn = 'b'; selected = null; legal = []; chosen = -1;
   if (ply % 2 === 0) tickEffects();
   updateRoundCards(); checkNextPlayer(); render(); updateModeLabels();
   sendOnlineState();
@@ -910,7 +910,7 @@ function computerCardPlan(id) {
         else if(p)value+=(p.c==='b'?1:-1)*sacrificeValue(p);
       }return {i,value,king};
     }).filter(s=>!s.king&&s.value>0).sort((a,b)=>b.value-a.value);
-    if(!spots.length)return null;return ()=>effects.push({kind:'blast',at:spots[0].i,left:6,owner:'w'});
+    if(!spots.length)return null;return ()=>effects.push({kind:'blast',at:spots[0].i,left:4,placedPly:ply,owner:'w'});
   }
   if (id==='snipe'||id==='bishophit'||id==='kick') {
     const targets=enemy.filter(i=>{
@@ -994,7 +994,7 @@ renderBoard = function () {
     if (!covering.length) continue;
     const nearest = Math.min(...covering.map(e => e.left));
     const heat = document.createElement('div'); heat.className = 'blast-area-heat';
-    heat.style.setProperty('--heat', String(Math.min(.78, .16 + (6-nearest)*.12)));
+    heat.style.setProperty('--heat', String(Math.min(.78, .16 + Math.max(0,4-nearest)*.20)));
     square.append(heat);
     const centers = covering.filter(e => e.at === i);
     if (centers.length) {
@@ -1005,3 +1005,24 @@ renderBoard = function () {
     }
   }
 };
+
+// Count each completed move separately, starting after the card was placed.
+function tickBlastTurn() {
+  for(const e of effects) if(e.kind==='blast') {
+    e.left=Math.min(4,e.left);
+    if(e.placedPly!==ply-1)e.left--;
+  }
+  for(const e of effects.filter(e=>e.kind==='blast'&&e.left<=0)) {
+    playBlastVisual(e.at);
+    const [cx,cy]=xy(e.at);
+    for(let y=cy-1;y<=cy+1;y++)for(let x=cx-1;x<=cx+1;x++)if(inside(x,y)) {
+      const i=idx(x,y);
+      if(board[i]&&board[i].t!=='k') {
+        resolveOfflineHostage(board[i]);
+        history.push({...board[i]});recordCapture(e.owner||'w',board[i]);board[i]=null;
+      }
+    }
+    say('핵폭발! 3×3 범위가 폭발했어요.','cardlog');
+  }
+  effects=effects.filter(e=>e.kind!=='blast'||e.left>0);
+}
